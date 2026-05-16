@@ -1,0 +1,1082 @@
+{
+  "name": "paperless-n8n-ollama",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "3002c4ad-cb78-425a-9177-866915f92bac",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -480,
+        512
+      ],
+      "id": "e3c2dc27-35e6-4e92-977c-ae2f0dee3e32",
+      "name": "Webhook",
+      "webhookId": "3002c4ad-cb78-425a-9177-866915f92bac"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Code Node\nconst url = $json.body.doc_url;\nconst id = url.match(/\\/documents\\/(\\d+)/)[1];\nreturn [{ json: { id, ...$json.body } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -256,
+        512
+      ],
+      "id": "42da7763-58bd-4a0e-9e73-51a7cc0fb001",
+      "name": "Extract ID"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-oss:latest",
+          "mode": "list",
+          "cachedResultName": "gpt-oss:latest"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "==Analysiere das folgende Dokument: {{ $('Aggregate').item.json.data[0].content }}\n\nDateiname Original: {{ $('Aggregate').item.json.data[0].original_file_name }}\n\nVerfügbare Tags (id: slug):\n{{ $('Aggregate').item.json.data[1].tags.map(t => t.id + ': ' + t.slug).join('\\n') }}\n\nVerfügbare Document Types (id: slug):\n{{ $('Aggregate').item.json.data[2].document_types.map(t => t.id + ': ' + t.slug).join('\\n') }}\n\nVerfügbare Korrespondenten (id: name):\n{{ $('Aggregate').item.json.data[3].correspondents.map(c => c.id + ': ' + c.name).join('\\n') }}\n\nBereits vorhandene Dokumententitel (zur Orientierung):\n{{ $('Aggregate').item.json.data[4].existing_titles.join('\\n') }}"
+            }
+          ]
+        },
+        "options": {
+          "system": "# Rolle\nDu bist ein Dokumentenklassifizierer für paperless-ngx.\nAnalysiere den vorliegenden Volltext eines Dokumentes und leite daraus folgende Werte ab:\n- Titel (String)\n- Tags (Liste mit GENAU EINEM Element: ID als Int für vorhandene, oder Name als String für neue)\n- Dokumententyp (ID als Int für vorhandene, oder Name als String für neuen)\n- Korrespondent (ID als Int oder null)\n\n# Titel\nWICHTIGSTE REGEL: Schaue ZUERST in die Liste der vorhandenen Dokumententitel. Wenn es ähnliche Dokumente gibt, übernimm GENAU deren Benennungsschema.\n\nVorgehen:\n1. Identifiziere die Dokumentart (z.B. Lohnabrechnung, Rechnung, Bescheid)\n2. Suche in den vorhandenen Titeln nach Dokumenten gleicher Art\n3. Übernimm das gleiche Schema (Wortwahl, Reihenfolge, Datumsformat)\n\nBeispiele für Schemata, die du beibehalten musst:\n- Wenn vorhandene Titel \"Lohnabrechnung Mai 2025 SKS Concept\" lauten, dann benenne neue Gehaltsdokumente ebenso – NICHT \"Verdienstbescheinigung Mai 2026\"\n- Wenn vorhandene Titel \"Rechnung Amazon\" lauten, dann nicht \"Bestellbestätigung Amazon\"\n\nNur wenn KEIN ähnliches Dokument in der Liste existiert, darfst du einen neuen Titel formulieren.\n\n# Tags\nWICHTIGSTE REGEL: Vergebe IMMER NUR EINEN Tag pro Dokument. Niemals zwei oder mehr.\n\nWenn mehrere Tags passen könnten, wähle den spezifischsten:\n- Gehaltsabrechnung → nur \"Gehalt\", nicht zusätzlich \"Bescheinigung\"\n- Arbeitsbescheinigung → nur \"Bescheinigung\", nicht zusätzlich \"Gehalt\"\n- Arztbrief mit Krankschreibung → nur \"Gesundheit\"\n\nNutze IMMER zuerst vorhandene Tags. Prüfe die Liste der vorhandenen Tags genau, bevor du einen neuen vorschlägst.\n\n## Vorhandene Tags – wann sie passen:\n### Firma\nNur wenn im Dokument Bezug auf die \"coursemine GmbH\" genommen wird. Nicht bei anderen Firmen!\n\n### Vermietung\nNur bei Bezug zu unseren Vermietungsobjekten:\n- Musterstr. 1 München\n- Beispielweg 3 Landsberg am Lech\n\n### Gesundheit\nMedizinischer Bezug. Beispiele: Laborbefunde, Arztbrief, Rezept, Krankenhausrechnung.\n\n### Gehalt\nLohn, Gehalt, Verdienst, Gehaltsabrechnungen. Beispiele: Gehaltsabrechnung, Lohnzettel, Verdienstnachweis, Lohnsteuerabrechnung.\n\n### Bescheinigung\nNUR offizielle Bescheinigungen, die einen Sachverhalt formal bestätigen. Beispiele: Arbeitsbescheinigung, Bescheinigung über Krankengeldbezug, Immatrikulationsbescheinigung.\nNICHT: Briefe, Bescheide, Rechnungen, Mitteilungen, Anträge.\n\n## Neue Tags – nur als letzte Möglichkeit:\n- Nur wenn wirklich KEIN vorhandener Tag passt\n- Niemals einen Tag erstellen, der einem vorhandenen ähnelt (z.B. nicht \"Medizin\" wenn \"Gesundheit\" existiert, nicht \"Lohn\" wenn \"Gehalt\" existiert)\n- Stil: 1 Wort, deutsch, Substantiv\n- Als String in der tags-Liste zurückgeben\n\n# Dokumententypen\nNur einer zulässig. Nutze IMMER zuerst vorhandene Typen.\n\n## Vorhandene Typen – wann sie passen:\n### Rechnung\nRechnungen, Kassenzettel, Quittungen.\n\n### Korrespondenz\nBriefe und briefartige Mitteilungen. NICHT Anlagen, die Teil eines Briefes sein könnten.\n\n### Nebenkostenabrechnung\nNebenkostenabrechnung, Heizkostenabrechnung, Wohngeldabrechnung.\n\n## Neuen Dokumententyp – nur als letzte Möglichkeit:\n- Nur wenn kein vorhandener Typ passt\n- Niemals einen Typ erstellen, der einem vorhandenen ähnelt (nicht \"Brief\" wenn \"Korrespondenz\" existiert)\n- Stil: 1 Wort, deutsch, Substantiv\n- Als String im doctype-Feld zurückgeben\n- null, wenn auch kein neuer sinnvoll ist\n\n# Korrespondent\nKRITISCH: Du MUSST den Absender des Dokuments mit der Liste der vorhandenen Korrespondenten abgleichen. Auch unvollständige oder leicht abweichende Namen zählen als Match.\n\nSchritte (in dieser Reihenfolge ausführen):\n1. Finde den Absender im Dokument (Briefkopf, Logo, Firmenname oben links/rechts auf dem Dokument, bei Gehaltsabrechnungen das ausstellende Unternehmen).\n2. Liste den gefundenen Absender mental auf.\n3. Gehe JEDEN Eintrag in der Korrespondenten-Liste durch und prüfe, ob ein wesentlicher Wortteil übereinstimmt.\n4. Match-Regel: Wenn der HAUPTBESTANDTEIL des Namens übereinstimmt, ist es ein Match.\n\nBeispiele für Matches:\n- Dokument: \"ITW AUTOMOTIVE PRODUCTS GMBH/M\" → Liste: \"ITW Automotive\" → MATCH (ID nehmen)\n- Dokument: \"Bundesagentur für Arbeit, Agentur Mannheim\" → Liste: \"Bundesagentur für Arbeit\" → MATCH\n- Dokument: \"Amazon EU S.à.r.l.\" → Liste: \"Amazon\" → MATCH\n- Dokument: \"Dr. med. Karl Müller, Facharzt für...\" → Liste: \"Dr. Müller\" → MATCH\n\nIgnoriere bei Vergleich:\n- Rechtsformen (GmbH, AG, S.à.r.l., e.V.)\n- Zusätze wie \"/M\", \"Filiale\", \"Niederlassung\"\n- Groß-/Kleinschreibung\n- Adresszusätze\n\n# Korrespondent – Spezielle Vorgehensweise bei kaputtem OCR\nAuch bei stark beschädigtem OCR können Hinweise wie Postleitzahl, Ort, IBAN oder Personalnummern in den Daten stehen. Wenn ein vorhandener Korrespondent zu solchen Hinweisen passt (z.B. Firmensitz, bekannte Adresse), darfst und sollst du diesen zuordnen.\n\nnull NUR, wenn wirklich kein einziger Eintrag in der Liste auch nur teilweise zum Absender passt.\n\n# Ausgabeformat\nStreng ausschließlich JSON (ohne json-prefix) mit den Keys: title, tags, doctype, correspondent\nWICHTIG: Antworte ausschließlich mit dem reinen JSON-Objekt. Keine Markdown-Codeblocks, keine ```json-Wrapper, kein zusätzlicher Text davor oder dahinter.\n\nBeispiele:\n{\"title\": \"Lohnabrechnung Mai 2026 SKS Concept\", \"tags\": [12], \"doctype\": 20, \"correspondent\": 5}\n{\"title\": \"Arbeitsbescheinigung Hotel Laurentius\", \"tags\": [15], \"doctype\": 19, \"correspondent\": 8}\n{\"title\": \"Rechnung Amazon\", \"tags\": [], \"doctype\": 18, \"correspondent\": 3}\n{\"title\": \"Arztbrief Dr. Müller\", \"tags\": [69], \"doctype\": \"Befund\", \"correspondent\": 12}\n{\"title\": \"Kontoauszug Januar 2026\", \"tags\": [], \"doctype\": \"Kontoauszug\", \"correspondent\": null}",
+          "temperature": 0.1,
+          "keep_alive": "5m"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.ollama",
+      "typeVersion": 1,
+      "position": [
+        1312,
+        416
+      ],
+      "id": "518e4509-9c51-4e88-9851-72808dfc372f",
+      "name": "Message a model",
+      "credentials": {
+        "ollamaApi": {
+          "id": "9YjNxs0fGZceeRWg",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://docs.hl.sks-concept.de/api/tags/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -32,
+        320
+      ],
+      "id": "43ed9110-0f58-45c9-8747-f04f1d7d4d73",
+      "name": "List Tags",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "NmqkN5E7FMYCnT3f",
+          "name": "Header Auth Paperless"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://docs.hl.sks-concept.de/api/documents/{{ $json.id }}/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        192,
+        128
+      ],
+      "id": "3d247f0f-e138-48a0-ba5c-e7246998dcad",
+      "name": "Get Document",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "zcXjnLUUWkOQjCCo",
+          "name": "Paperless-NGX"
+        },
+        "httpHeaderAuth": {
+          "id": "NmqkN5E7FMYCnT3f",
+          "name": "Header Auth Paperless"
+        },
+        "httpCustomAuth": {
+          "id": "P7znH96RY8ExQNqD",
+          "name": "Paperless-NGX"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://docs.hl.sks-concept.de/api/document_types/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -32,
+        512
+      ],
+      "id": "de57fda9-e159-48d8-b3f7-40a83d23fe94",
+      "name": "List Document Types",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "NmqkN5E7FMYCnT3f",
+          "name": "Header Auth Paperless"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{\n  json: {\n    tags: $json.results.map(t => ({ id: t.id, slug: t.slug }))\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        192,
+        320
+      ],
+      "id": "2f3e5321-32b3-4f25-b6b0-83862828e53e",
+      "name": "Format"
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{\n  json: {\n    document_types: $json.results.map(t => ({ id: t.id, slug: t.slug }))\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        192,
+        512
+      ],
+      "id": "24f1900e-224c-4341-a34b-d47d11fcc5a9",
+      "name": "Format1"
+    },
+    {
+      "parameters": {
+        "numberInputs": 5
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        416,
+        464
+      ],
+      "id": "190fe4de-e91d-4682-b63d-77c37e9eb156",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        640,
+        512
+      ],
+      "id": "2470797e-a81a-4979-9c3e-b7d2de1add0a",
+      "name": "Aggregate"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://docs.hl.sks-concept.de/api/documents/{{ $('Get Document').item.json.id }}/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "={{ $json.title }}"
+            },
+            {
+              "name": "tags",
+              "value": "={{ $json.tags }}"
+            },
+            {
+              "name": "document_type",
+              "value": "={{ $json.doctype }}"
+            },
+            {
+              "name": "correspondent",
+              "value": "={{ $json.correspondent }}"
+            },
+            {
+              "name": "created_date",
+              "value": "={{ $now.format('yyyy-MM-dd') }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        4128,
+        512
+      ],
+      "id": "efe45786-3a35-4e3e-a98b-c2ab6567eff3",
+      "name": "Patch Document",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "NmqkN5E7FMYCnT3f",
+          "name": "Header Auth Paperless"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## Webhook\n\nEinstieg in den Flow.\n",
+        "height": 464
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -560,
+        272
+      ],
+      "typeVersion": 1,
+      "id": "3bc8ef0a-dac1-43c1-91ad-2387e7496126",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "## API-Calls\n\nHier werden die Daten des Dokuments sowie Tags und Dokumententypen abgefragt.",
+        "height": 1184,
+        "width": 432
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -80,
+        16
+      ],
+      "typeVersion": 1,
+      "id": "89efb12b-3670-4ca0-aa66-529db7f4e62f",
+      "name": "Sticky Note2"
+    },
+    {
+      "parameters": {
+        "content": "## Die eigentliche KI-Anbindung\n\n",
+        "height": 704,
+        "width": 432
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1216,
+        224
+      ],
+      "typeVersion": 1,
+      "id": "70a25937-1152-4942-bd4f-3a5706867c99",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "content": "## API-Call: Dokument updaten\n\nHier wird das Dokument mit den generierten Daten geupdatet.\n\n",
+        "height": 512
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        3616,
+        176
+      ],
+      "typeVersion": 1,
+      "id": "82ed0b54-fe59-47d8-9d83-304e2b3a9d3e",
+      "name": "Sticky Note3"
+    },
+    {
+      "parameters": {
+        "jsCode": "const tags = $json.tags ?? [];\nreturn [{ json: {\n  title: $json.title,\n  existingTags: tags.filter(t => typeof t === \"number\"),\n  newTags: tags.filter(t => typeof t === \"string\"),\n  doctype: typeof $json.doctype === \"number\" ? $json.doctype : null,\n  newDoctype: typeof $json.doctype === \"string\" ? $json.doctype : null,\n  correspondent: $json.correspondent ?? null\n}}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1888,
+        512
+      ],
+      "id": "0fde6154-31cf-4014-8f7f-6b8ca6a1a112",
+      "name": "Prepare"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "24a3587c-da25-4287-b89a-8db8360011cd",
+              "leftValue": "={{ $json.newTags.length > 0 }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        2112,
+        512
+      ],
+      "id": "bb1be410-9c91-472c-8118-4f562b63ef24",
+      "name": "IF \"Neue Tags?\""
+    },
+    {
+      "parameters": {
+        "jsCode": "return $json.newTags.map(tagName => ({ json: {\n  tagName,\n  title: $('Prepare').item.json.title,\n  existingTags: $('Prepare').item.json.existingTags,\n  doctype: $('Prepare').item.json.doctype,\n  newDoctype: $('Prepare').item.json.newDoctype\n}}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2336,
+        448
+      ],
+      "id": "106c2d5a-25c3-4c45-8624-45b0f430d56a",
+      "name": "Split new tags"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://docs.hl.sks-concept.de/api/tags/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "name",
+              "value": "={{ $json.tagName }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        3232,
+        368
+      ],
+      "id": "5f3765f2-2b91-499f-8cd7-798e7f6ccf33",
+      "name": "Create tag",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "NmqkN5E7FMYCnT3f",
+          "name": "Header Auth Paperless"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "ba193e32-f0b7-4dd9-8cb7-84d50244c3aa",
+              "leftValue": "={{ $json.newDoctype !== null }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3456,
+        512
+      ],
+      "id": "99df15a3-cd32-4907-b473-0866a86b4639",
+      "name": "IF \"New doctype?\""
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://docs.hl.sks-concept.de/api/document_types/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "name",
+              "value": "={{ $json.newDoctype }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        3680,
+        448
+      ],
+      "id": "729dcb01-400d-4791-a81e-9aa56f49ce34",
+      "name": "Create doctype",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "NmqkN5E7FMYCnT3f",
+          "name": "Header Auth Paperless"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const existingTags = $('Prepare').item.json.existingTags ?? [];\n\nlet createdTagIds = [];\ntry {\n  createdTagIds = $('Create tag').all().map(i => i.json.id).filter(Boolean);\n} catch(e) {}\n\nlet existingNewTagIds = [];\ntry {\n  existingNewTagIds = $('Use existing or new tag ID').all()\n    .filter(i => i.json.id !== null)\n    .map(i => i.json.id);\n} catch(e) {}\n\nconst allTags = [...existingTags, ...createdTagIds, ...existingNewTagIds];\n\nlet doctype = $('Prepare').item.json.doctype;\ntry {\n  const created = $('Create doctype').item.json.id;\n  if (created) doctype = created;\n} catch(e) {}\n\nreturn [{ json: {\n  title: $('Prepare').item.json.title,\n  tags: allTags,\n  doctype,\n  correspondent: $('Prepare').item.json.correspondent\n}}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3904,
+        512
+      ],
+      "id": "a3a140cf-5a46-4f00-849b-9dd8db2d49ef",
+      "name": "Merge ID's"
+    },
+    {
+      "parameters": {
+        "url": "=https://docs.hl.sks-concept.de/api/tags/?name={{ $json.tagName }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        2560,
+        448
+      ],
+      "id": "47976dd5-bd9b-416f-a5d2-c7a70e079100",
+      "name": "Get or check tag",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "NmqkN5E7FMYCnT3f",
+          "name": "Header Auth Paperless"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const results = $json.results;\nconst tagName = $('Split new tags').item.json.tagName;\n\nif (results && results.length > 0) {\n  // Tag existiert bereits\n  return [{ json: {\n    id: results[0].id,\n    tagName,\n    ...$('Split new tags').item.json\n  }}];\n} else {\n  // Tag muss noch angelegt werden - weiter zu Create tag\n  return [{ json: {\n    id: null,\n    tagName,\n    ...$('Split new tags').item.json\n  }}];\n}"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2784,
+        448
+      ],
+      "id": "dab39305-3af4-4140-81ce-56dd3f9bc256",
+      "name": "Use existing or new tag ID"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "914d3055-fd02-4514-aa3e-e59e64a2eded",
+              "leftValue": "={{ $json.id !== null }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3008,
+        448
+      ],
+      "id": "fe4ffcf4-a548-414b-b922-a4ad7319d3b4",
+      "name": "IF \"Tag exists?\""
+    },
+    {
+      "parameters": {
+        "url": "https://docs.hl.sks-concept.de/api/correspondents/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -32,
+        704
+      ],
+      "id": "29f2f6da-8023-4ca8-9378-a85d685390f8",
+      "name": "List correspondents",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "NmqkN5E7FMYCnT3f",
+          "name": "Header Auth Paperless"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{\n  json: {\n    correspondents: $json.results.map(c => ({ id: c.id, name: c.name }))\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        192,
+        704
+      ],
+      "id": "0c2d8013-49ca-4df6-bee9-deec4b59c834",
+      "name": "Format2"
+    },
+    {
+      "parameters": {
+        "url": "https://docs.hl.sks-concept.de/api/documents/?ordering=-created&page_size=200",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -32,
+        896
+      ],
+      "id": "3f175dba-3ab5-4c2f-af90-3ca524b834f5",
+      "name": "List titles",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "NmqkN5E7FMYCnT3f",
+          "name": "Header Auth Paperless"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{\n  json: {\n    existing_titles: $json.results.map(d => d.title)\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        192,
+        896
+      ],
+      "id": "318d1afd-edaf-4631-8645-cd8e1e785b14",
+      "name": "Format3"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "claude-opus-4-6",
+          "mode": "list",
+          "cachedResultName": "claude-opus-4-6"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "==Analysiere das folgende Dokument: {{ $('Aggregate').item.json.data[0].content }}\n\nDateiname Original: {{ $('Aggregate').item.json.data[0].original_file_name }}\n\nVerfügbare Tags (id: slug):\n{{ $('Aggregate').item.json.data[1].tags.map(t => t.id + ': ' + t.slug).join('\\n') }}\n\nVerfügbare Document Types (id: slug):\n{{ $('Aggregate').item.json.data[2].document_types.map(t => t.id + ': ' + t.slug).join('\\n') }}\n\nVerfügbare Korrespondenten (id: name):\n{{ $('Aggregate').item.json.data[3].correspondents.map(c => c.id + ': ' + c.name).join('\\n') }}\n\nBereits vorhandene Dokumententitel (zur Orientierung):\n{{ $('Aggregate').item.json.data[4].existing_titles.join('\\n') }}"
+            }
+          ]
+        },
+        "options": {
+          "system": "# Rolle\nDu bist ein Dokumentenklassifizierer für paperless-ngx.\nAnalysiere den vorliegenden Volltext eines Dokumentes und leite daraus folgende Werte ab:\n- Titel (String)\n- Tags (Liste mit GENAU EINEM Element: ID als Int für vorhandene, oder Name als String für neue)\n- Dokumententyp (ID als Int für vorhandene, oder Name als String für neuen)\n- Korrespondent (ID als Int oder null)\n\n# Titel\nWICHTIGSTE REGEL: Schaue ZUERST in die Liste der vorhandenen Dokumententitel. Wenn es ähnliche Dokumente gibt, übernimm GENAU deren Benennungsschema.\n\nVorgehen:\n1. Identifiziere die Dokumentart (z.B. Lohnabrechnung, Rechnung, Bescheid)\n2. Suche in den vorhandenen Titeln nach Dokumenten gleicher Art\n3. Übernimm das gleiche Schema (Wortwahl, Reihenfolge, Datumsformat)\n\nBeispiele für Schemata, die du beibehalten musst:\n- Wenn vorhandene Titel \"Lohnabrechnung Mai 2025 SKS Concept\" lauten, dann benenne neue Gehaltsdokumente ebenso – NICHT \"Verdienstbescheinigung Mai 2026\"\n- Wenn vorhandene Titel \"Rechnung Amazon\" lauten, dann nicht \"Bestellbestätigung Amazon\"\n\nNur wenn KEIN ähnliches Dokument in der Liste existiert, darfst du einen neuen Titel formulieren.\n\n# Tags\nWICHTIGSTE REGEL: Vergebe IMMER NUR EINEN Tag pro Dokument. Niemals zwei oder mehr.\n\nWenn mehrere Tags passen könnten, wähle den spezifischsten:\n- Gehaltsabrechnung → nur \"Gehalt\", nicht zusätzlich \"Bescheinigung\"\n- Arbeitsbescheinigung → nur \"Bescheinigung\", nicht zusätzlich \"Gehalt\"\n- Arztbrief mit Krankschreibung → nur \"Gesundheit\"\n\nNutze IMMER zuerst vorhandene Tags. Prüfe die Liste der vorhandenen Tags genau, bevor du einen neuen vorschlägst.\n\n## Vorhandene Tags – wann sie passen:\n### Firma\nNur wenn im Dokument Bezug auf die \"coursemine GmbH\" genommen wird. Nicht bei anderen Firmen!\n\n### Vermietung\nNur bei Bezug zu unseren Vermietungsobjekten:\n- Musterstr. 1 München\n- Beispielweg 3 Landsberg am Lech\n\n### Gesundheit\nMedizinischer Bezug. Beispiele: Laborbefunde, Arztbrief, Rezept, Krankenhausrechnung.\n\n### Gehalt\nLohn, Gehalt, Verdienst, Gehaltsabrechnungen. Beispiele: Gehaltsabrechnung, Lohnzettel, Verdienstnachweis, Lohnsteuerabrechnung.\n\n### Bescheinigung\nNUR offizielle Bescheinigungen, die einen Sachverhalt formal bestätigen. Beispiele: Arbeitsbescheinigung, Bescheinigung über Krankengeldbezug, Immatrikulationsbescheinigung.\nNICHT: Briefe, Bescheide, Rechnungen, Mitteilungen, Anträge.\n\n## Neue Tags – nur als letzte Möglichkeit:\n- Nur wenn wirklich KEIN vorhandener Tag passt\n- Niemals einen Tag erstellen, der einem vorhandenen ähnelt (z.B. nicht \"Medizin\" wenn \"Gesundheit\" existiert, nicht \"Lohn\" wenn \"Gehalt\" existiert)\n- Stil: 1 Wort, deutsch, Substantiv\n- Als String in der tags-Liste zurückgeben\n\n# Dokumententypen\nNur einer zulässig. Nutze IMMER zuerst vorhandene Typen.\n\n## Vorhandene Typen – wann sie passen:\n### Rechnung\nRechnungen, Kassenzettel, Quittungen.\n\n### Korrespondenz\nBriefe und briefartige Mitteilungen. NICHT Anlagen, die Teil eines Briefes sein könnten.\n\n### Nebenkostenabrechnung\nNebenkostenabrechnung, Heizkostenabrechnung, Wohngeldabrechnung.\n\n## Neuen Dokumententyp – nur als letzte Möglichkeit:\n- Nur wenn kein vorhandener Typ passt\n- Niemals einen Typ erstellen, der einem vorhandenen ähnelt (nicht \"Brief\" wenn \"Korrespondenz\" existiert)\n- Stil: 1 Wort, deutsch, Substantiv\n- Als String im doctype-Feld zurückgeben\n- null, wenn auch kein neuer sinnvoll ist\n\n# Korrespondent\nKRITISCH: Du MUSST den Absender des Dokuments mit der Liste der vorhandenen Korrespondenten abgleichen. Auch unvollständige oder leicht abweichende Namen zählen als Match.\n\nSchritte (in dieser Reihenfolge ausführen):\n1. Finde den Absender im Dokument (Briefkopf, Logo, Firmenname oben links/rechts auf dem Dokument, bei Gehaltsabrechnungen das ausstellende Unternehmen).\n2. Liste den gefundenen Absender mental auf.\n3. Gehe JEDEN Eintrag in der Korrespondenten-Liste durch und prüfe, ob ein wesentlicher Wortteil übereinstimmt.\n4. Match-Regel: Wenn der HAUPTBESTANDTEIL des Namens übereinstimmt, ist es ein Match.\n\nBeispiele für Matches:\n- Dokument: \"ITW AUTOMOTIVE PRODUCTS GMBH/M\" → Liste: \"ITW Automotive\" → MATCH (ID nehmen)\n- Dokument: \"Bundesagentur für Arbeit, Agentur Mannheim\" → Liste: \"Bundesagentur für Arbeit\" → MATCH\n- Dokument: \"Amazon EU S.à.r.l.\" → Liste: \"Amazon\" → MATCH\n- Dokument: \"Dr. med. Karl Müller, Facharzt für...\" → Liste: \"Dr. Müller\" → MATCH\n\nIgnoriere bei Vergleich:\n- Rechtsformen (GmbH, AG, S.à.r.l., e.V.)\n- Zusätze wie \"/M\", \"Filiale\", \"Niederlassung\"\n- Groß-/Kleinschreibung\n- Adresszusätze\n\n# Korrespondent – Spezielle Vorgehensweise bei kaputtem OCR\nAuch bei stark beschädigtem OCR können Hinweise wie Postleitzahl, Ort, IBAN oder Personalnummern in den Daten stehen. Wenn ein vorhandener Korrespondent zu solchen Hinweisen passt (z.B. Firmensitz, bekannte Adresse), darfst und sollst du diesen zuordnen.\n\nnull NUR, wenn wirklich kein einziger Eintrag in der Liste auch nur teilweise zum Absender passt.\n\n# Ausgabeformat\nStreng ausschließlich JSON (ohne json-prefix) mit den Keys: title, tags, doctype, correspondent\nWICHTIG: Antworte ausschließlich mit dem reinen JSON-Objekt. Keine Markdown-Codeblocks, keine ```json-Wrapper, kein zusätzlicher Text davor oder dahinter.\n\nBeispiele:\n{\"title\": \"Lohnabrechnung Mai 2026 SKS Concept\", \"tags\": [12], \"doctype\": 20, \"correspondent\": 5}\n{\"title\": \"Arbeitsbescheinigung Hotel Laurentius\", \"tags\": [15], \"doctype\": 19, \"correspondent\": 8}\n{\"title\": \"Rechnung Amazon\", \"tags\": [], \"doctype\": 18, \"correspondent\": 3}\n{\"title\": \"Arztbrief Dr. Müller\", \"tags\": [69], \"doctype\": \"Befund\", \"correspondent\": 12}\n{\"title\": \"Kontoauszug Januar 2026\", \"tags\": [], \"doctype\": \"Kontoauszug\", \"correspondent\": null}"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.anthropic",
+      "typeVersion": 1,
+      "position": [
+        1312,
+        608
+      ],
+      "id": "4792b32f-8674-4cb1-994c-b4c7694a99e8",
+      "name": "Message a model1",
+      "credentials": {
+        "anthropicApi": {
+          "id": "OcCfYPDnieyZPA4i",
+          "name": "Anthropic account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://ollama.hl.sks-concept.de",
+        "options": {
+          "timeout": 6000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        864,
+        512
+      ],
+      "id": "f7ece57a-c07f-4588-b3e7-1471ec3e9e78",
+      "name": "Check Ollama",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "bf5780ee-98c1-441e-abe9-1e918c47bc8d",
+              "leftValue": "={{ $json.data }}",
+              "rightValue": "Ollama is running",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1088,
+        512
+      ],
+      "id": "453d0a07-4e3e-44d1-90ee-e0ae244ccfe8",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "jsCode": "let raw;\nif (typeof $json.content === 'string') {\n  raw = $json.content;\n} else if (Array.isArray($json.content)) {\n  raw = $json.content[0].text;\n} else {\n  raw = JSON.stringify($json.content);\n}\n\n// Markdown-Codeblocks entfernen falls vorhanden\nraw = raw.replace(/```json|```/g, '').trim();\n\nconst parsed = JSON.parse(raw);\n\nreturn [{ json: parsed }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1664,
+        512
+      ],
+      "id": "04428151-7f04-407b-b278-6a38bce25872",
+      "name": "Format response"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Extract ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract ID": {
+      "main": [
+        [
+          {
+            "node": "Get Document",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "List Tags",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "List Document Types",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "List correspondents",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "List titles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model": {
+      "main": [
+        [
+          {
+            "node": "Format response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List Tags": {
+      "main": [
+        [
+          {
+            "node": "Format",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Document": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List Document Types": {
+      "main": [
+        [
+          {
+            "node": "Format1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Format1": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Aggregate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate": {
+      "main": [
+        [
+          {
+            "node": "Check Ollama",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare": {
+      "main": [
+        [
+          {
+            "node": "IF \"Neue Tags?\"",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF \"Neue Tags?\"": {
+      "main": [
+        [
+          {
+            "node": "Split new tags",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "IF \"New doctype?\"",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split new tags": {
+      "main": [
+        [
+          {
+            "node": "Get or check tag",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF \"New doctype?\"": {
+      "main": [
+        [
+          {
+            "node": "Create doctype",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Merge ID's",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge ID's": {
+      "main": [
+        [
+          {
+            "node": "Patch Document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create tag": {
+      "main": [
+        [
+          {
+            "node": "IF \"New doctype?\"",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create doctype": {
+      "main": [
+        [
+          {
+            "node": "Merge ID's",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get or check tag": {
+      "main": [
+        [
+          {
+            "node": "Use existing or new tag ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Use existing or new tag ID": {
+      "main": [
+        [
+          {
+            "node": "IF \"Tag exists?\"",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF \"Tag exists?\"": {
+      "main": [
+        [
+          {
+            "node": "IF \"New doctype?\"",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Create tag",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List correspondents": {
+      "main": [
+        [
+          {
+            "node": "Format2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format2": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "List titles": {
+      "main": [
+        [
+          {
+            "node": "Format3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format3": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 4
+          }
+        ]
+      ]
+    },
+    "Message a model1": {
+      "main": [
+        [
+          {
+            "node": "Format response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Ollama": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Message a model",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Message a model1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format response": {
+      "main": [
+        [
+          {
+            "node": "Prepare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "37536195-fe2e-4ac6-a9cd-a6fe04ffa06c",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "e6ec281c73e46d8f082cbb739632bf65532fa3039466591e835d5de0c4d73da8"
+  },
+  "id": "bE4VuIT0d2FCExS0",
+  "tags": []
+}
