@@ -1,0 +1,95 @@
+{
+  "name": "Email Cleanup Batch",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "minutes", "minutesInterval": 10 }]
+        }
+      },
+      "id": "a1111111-1111-1111-1111-111111111111",
+      "name": "Alle 10 Minuten",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const { ImapFlow } = require('imapflow');\n\nconst accounts = JSON.parse($env.IMAP_ACCOUNTS || '[]');\nconst count = 10;\nconst allEmails = [];\n\nfor (const account of accounts) {\n  const client = new ImapFlow({\n    host: account.host,\n    port: 993,\n    secure: true,\n    auth: { user: account.user, pass: account.pass },\n    logger: false\n  });\n\n  await client.connect();\n  const lock = await client.getMailboxLock('INBOX');\n\n  try {\n    const seenUids = await client.search({ seen: true }, { uid: true });\n\n    if (seenUids.length > 0) {\n      const lastUids = seenUids.slice(-count).reverse();\n      const uidString = lastUids.join(',');\n\n      for await (const msg of client.fetch(uidString, {\n        uid: true,\n        envelope: true,\n        internalDate: true,\n        source: true\n      }, { uid: true })) {\n        const bodyRaw = msg.source?.toString('utf8') || '';\n        const bodyAfterHeader = bodyRaw.substring(bodyRaw.indexOf('\\r\\n\\r\\n') + 4);\n        const bodySnippet = bodyAfterHeader\n          .replace(/=\\r?\\n/g, '')\n          .replace(/<[^>]*>/g, ' ')\n          .replace(/\\s+/g, ' ')\n          .substring(0, 300)\n          .trim();\n\n        allEmails.push({\n          uid: String(msg.uid),\n          accountHost: account.host,\n          accountUser: account.user,\n          accountPass: account.pass,\n          subject: msg.envelope?.subject || '(kein Betreff)',\n          from: msg.envelope?.from?.[0]?.address || '',\n          fromName: msg.envelope?.from?.[0]?.name || msg.envelope?.from?.[0]?.address || '',\n          date: msg.internalDate?.toISOString() || new Date().toISOString(),\n          bodySnippet\n        });\n      }\n    }\n  } finally {\n    lock.release();\n  }\n  await client.logout();\n}\n\nreturn allEmails.map(e => ({ json: e }));"
+      },
+      "id": "a2222222-2222-2222-2222-222222222222",
+      "name": "IMAP Inbox lesen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const emails = $input.all().map(item => item.json);\n\nif (emails.length === 0) return [{ json: { skip: true } }];\n\nconst emailList = emails.map((e, i) =>\n  `[${i}] Von: ${e.from} (${e.fromName}) | Betreff: ${e.subject} | Inhalt: ${e.bodySnippet}`\n).join('\\n');\n\n// Gibt den kompletten Anthropic Request Body als einzelnes Item zurueck\nreturn [{\n  json: {\n    model: 'claude-haiku-4-5-20251001',\n    max_tokens: 4096,\n    system: 'Du bist ein E-Mail-Organizer. Antworte ausschliesslich mit einem JSON-Array. Kein Markdown, keine Erklaerungen.\\n\\nOrdner-Regeln:\\n- Newsletter, Mailinglisten -> Newsletter\\n- Werbung, Marketing, Spam -> Spam\\n- Rechnungen, Quittungen, Zahlungsbelege -> Rechnungen\\n- Bestellbestaet., Versandinfos -> Bestellungen\\n- Arbeit, Business -> Arbeit\\n- private Kontakte -> Persoenlich\\n- System-Hinweise, Terminerinnerungen, Behoerden, Versandstatus, Sicherheitswarnungen -> Benachrichtigungen\\n\\nreplyNeeded: true NUR wenn ein Mensch eine persoenliche Antwort erwartet. Automatische Mails immer false.',\n    messages: [{\n      role: 'user',\n      content: `Klassifiziere diese ${emails.length} E-Mails und antworte mit einem JSON-Array mit genau ${emails.length} Objekten in der gleichen Reihenfolge:\\n\\n${emailList}\\n\\nFormat: [{\"folder\":\"Newsletter|Spam|Rechnungen|Arbeit|Bestellungen|Persoenlich|Benachrichtigungen\",\"replyNeeded\":false,\"category\":\"newsletter|invoice|work|order|personal|notification|spam|other\",\"reason\":\"kurze Begruendung\"},...]`\n    }]\n  }\n}];"
+      },
+      "id": "a3333333-3333-3333-3333-333333333333",
+      "name": "Prompt bauen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "anthropicApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "anthropic-version", "value": "2023-06-01" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}"
+      },
+      "id": "a4444444-4444-4444-4444-444444444444",
+      "name": "Anthropic API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 300],
+      "credentials": {
+        "anthropicApi": {
+          "id": "REPLACE_WITH_ANTHROPIC_CRED_ID",
+          "name": "Anthropic account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const { ImapFlow } = require('imapflow');\n\n// API-Antwort parsen\nconst rawText = $input.first().json.content?.[0]?.text || '[]';\nlet decisions;\ntry {\n  decisions = JSON.parse(rawText);\n} catch {\n  const m = rawText.match(/\\[[\\s\\S]*\\]/);\n  try { decisions = m ? JSON.parse(m[0]) : []; }\n  catch { decisions = []; }\n}\n\n// Original-Emails aus IMAP Inbox lesen\nconst emails = $('IMAP Inbox lesen').all().map(item => item.json);\n\nwhile (decisions.length < emails.length) {\n  decisions.push({ folder: 'Benachrichtigungen', replyNeeded: false, category: 'other', reason: 'Fallback' });\n}\n\nconst toProcess = emails.map((email, i) => ({\n  email,\n  decision: decisions[i] || {}\n})).filter(p => p.decision.folder && p.email.uid);\n\n// Nach Account gruppieren\nconst byAccount = {};\nfor (const pair of toProcess) {\n  const key = pair.email.accountUser;\n  if (!byAccount[key]) byAccount[key] = [];\n  byAccount[key].push(pair);\n}\n\nconst results = [];\n\nfor (const [, pairs] of Object.entries(byAccount)) {\n  const { accountHost, accountUser, accountPass } = pairs[0].email;\n\n  const client = new ImapFlow({\n    host: accountHost,\n    port: 993,\n    secure: true,\n    auth: { user: accountUser, pass: accountPass },\n    logger: false\n  });\n  await client.connect();\n\n  const folders = [...new Set(pairs.map(p => p.decision.folder))];\n  for (const folder of folders) {\n    try { await client.mailboxCreate(folder); } catch {}\n  }\n\n  const lock = await client.getMailboxLock('INBOX');\n  try {\n    for (const { email, decision } of pairs) {\n      try {\n        if (decision.replyNeeded) {\n          await client.messageFlagsAdd(email.uid, ['\\\\Flagged'], { uid: true });\n        }\n        await client.messageMove(email.uid, decision.folder, { uid: true });\n        results.push({ uid: email.uid, account: email.accountUser, subject: email.subject, folder: decision.folder, replyNeeded: decision.replyNeeded, category: decision.category, aiReason: decision.reason, moved: true, moveError: null });\n      } catch (err) {\n        results.push({ uid: email.uid, account: email.accountUser, subject: email.subject, folder: decision.folder, replyNeeded: decision.replyNeeded, category: decision.category, aiReason: decision.reason, moved: false, moveError: err.message });\n      }\n    }\n  } finally {\n    lock.release();\n  }\n  await client.logout();\n}\n\nreturn results.map(r => ({ json: r }));"
+      },
+      "id": "a5555555-5555-5555-5555-555555555555",
+      "name": "IMAP Aktion",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 300]
+    }
+  ],
+  "connections": {
+    "Alle 10 Minuten": {
+      "main": [[{ "node": "IMAP Inbox lesen", "type": "main", "index": 0 }]]
+    },
+    "IMAP Inbox lesen": {
+      "main": [[{ "node": "Prompt bauen", "type": "main", "index": 0 }]]
+    },
+    "Prompt bauen": {
+      "main": [[{ "node": "Anthropic API", "type": "main", "index": 0 }]]
+    },
+    "Anthropic API": {
+      "main": [[{ "node": "IMAP Aktion", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "meta": { "instanceId": "" }
+}
